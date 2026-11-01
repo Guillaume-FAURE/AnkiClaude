@@ -4,6 +4,7 @@ import { CameraIcon, ChevronIcon, KeyIcon, PaletteIcon } from '../components/Ico
 import { testConnection } from '../lib/ai';
 import { downloadBlob, exportBackup, importBackup } from '../lib/backup';
 import { AI_MODELS, setSetting, useSetting } from '../lib/settings';
+import { formatDollars, monthKey, monthLabel, useUsage } from '../lib/usage';
 import { THEMES, resolveTheme, themeById } from '../lib/theme';
 
 /** Resizes the chosen picture so it stays small in the database. */
@@ -24,6 +25,9 @@ export default function Account() {
   const profile = useSetting('profile');
   const themeSettings = useSetting('theme');
   const ai = useSetting('ai');
+  const usage = useUsage();
+  const thisMonth = usage.find(([k]) => k === monthKey())?.[1];
+  const pastMonths = usage.filter(([k]) => k !== monthKey()).slice(0, 3);
   const photoInput = useRef<HTMLInputElement>(null);
   const backupInput = useRef<HTMLInputElement>(null);
   const [name, setName] = useState(profile.name);
@@ -208,6 +212,28 @@ export default function Account() {
           {testing ? 'Test en cours…' : 'Tester la connexion'}
         </button>
         {status && <div className={`notice${status.ok ? '' : ' error'}`}>{status.text}</div>}
+      </section>
+
+      <section className="card panel" aria-label="Consommation IA">
+        <h2>Consommation IA</h2>
+        <div className="stack" style={{ gap: 2 }}>
+          <span className="muted small">{monthLabel(monthKey())}</span>
+          <strong style={{ fontSize: 28 }}>{formatDollars(thisMonth?.cost ?? 0)}</strong>
+          <span className="muted small">
+            {thisMonth
+              ? `${thisMonth.requests} requête${thisMonth.requests > 1 ? 's' : ''} · ${Math.round((thisMonth.inputTokens + thisMonth.outputTokens) / 1000)} k tokens`
+              : 'Aucune requête ce mois-ci'}
+          </span>
+        </div>
+        {pastMonths.map(([k, m]) => (
+          <div key={k} className="row" style={{ justifyContent: 'space-between' }}>
+            <span className="muted small">{monthLabel(k)}</span>
+            <span className="small">{formatDollars(m.cost)}</span>
+          </div>
+        ))}
+        <p className="muted small" style={{ margin: 0, lineHeight: 1.45 }}>
+          Estimation calculée sur ce téléphone à partir des tarifs de l’API (facturés en dollars). Le montant exact est sur console.anthropic.com.
+        </p>
       </section>
 
       <section className="card list">

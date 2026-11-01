@@ -8,6 +8,7 @@ import Anthropic, {
 import type { Card, Deck } from '../db';
 import { languageLabel, transcriptionLabel } from './languages';
 import type { AiSettings } from './settings';
+import { recordUsage, responseCost } from './usage';
 
 /** Card content as exchanged with the model ('' when absent). */
 export interface CardDraft {
@@ -150,6 +151,8 @@ async function request(ai: AiSettings, deck: Deck, userText: string): Promise<As
         ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }
         : {}),
     });
+    // Every answered request is billed, even a refusal: count it before checking.
+    await recordUsage(responseCost(ai.model, response), response.usage).catch(() => {});
     if (response.stop_reason === 'refusal') throw new AiError('L’IA a refusé cette demande.');
     if (response.stop_reason === 'max_tokens') throw new AiError('Réponse trop longue : demandez moins de cartes à la fois.');
     const text = response.content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('');

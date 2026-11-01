@@ -72,5 +72,6 @@ Les fichiers `.dc.html` sont au format Claude Design : ils s'affichent dans le c
 - [x] Assistant IA : ajout de mots, corrections, exemples, avec validation avant application
 - [x] Audio : voix de synthèse par langue et enregistrement de sa voix
 - [x] Sauvegarde / restauration JSON
+- [x] Coût de l’IA du mois en cours (estimation en dollars, page Compte)
 - [ ] Statistiques et historique
 - [ ] Génération audio de meilleure qualité (TTS en ligne)
