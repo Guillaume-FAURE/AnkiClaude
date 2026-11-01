@@ -89,6 +89,16 @@ function friendlyError(err: unknown): Error {
   return err instanceof Error ? err : new Error(String(err));
 }
 
+/** Spoken Cantonese, not Standard Written Chinese read aloud in Cantonese. */
+const CANTONESE_RULES = [
+  'Cantonais parlé (important) :',
+  '- word, example et leur transcription doivent être du cantonais tel qu’on le parle à Hong Kong (口語), jamais du chinois écrit standard (書面語) lu en cantonais.',
+  '- Utilise le vocabulaire et les caractères oraux : 佢 / 佢哋 et non 他 / 他們, 係 et non 是, 唔 et non 不, 冇 et non 沒有, 嘅 et non 的, 喺 et non 在, 睇 et non 看, 食 et non 吃, 講 et non 說, 咗 pour l’accompli, 啲, 嘢, 乜嘢, 點解, 邊度, etc.',
+  '- Dans le Jyutping, utilise la lecture orale (白讀) quand c’est celle qu’on emploie à l’oral : 平 peng4 (bon marché), 聽 teng1, 靚 leng3, 請 ceng2, 名 meng2 (個名), 頸 geng2, et non la lecture littéraire (文讀).',
+  '- Le Jyutping transcrit exactement les caractères de word ou de l’exemple, syllabe par syllabe, avec les tons en chiffres (1 à 6).',
+  '- Si un mot demandé n’existe qu’à l’écrit, donne son équivalent oral et signale-le dans message.',
+];
+
 function systemPrompt(deck: Deck): string {
   const target = languageLabel(deck.targetLang);
   const native = languageLabel(deck.nativeLang);
@@ -108,6 +118,7 @@ function systemPrompt(deck: Deck): string {
       : '- secondary : chaîne vide (pas de traduction secondaire pour ce deck).',
     `- example : une phrase d’exemple courte et courante en ${target} utilisant word.`,
     `- example_translation : la traduction de l’exemple en ${native}${transcription ? `, précédée de sa transcription ${transcription} puis « — »` : ''}.`,
+    ...(deck.targetLang === 'yue' ? CANTONESE_RULES : []),
     'Règles :',
     '- new_cards : les cartes à créer. N’ajoute pas de mot déjà présent dans le deck.',
     '- updates : les corrections de cartes existantes, identifiées par card_id ; mets null pour chaque champ inchangé.',
