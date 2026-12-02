@@ -774,11 +774,42 @@ button.review-card {
   align-items: flex-start;
   gap: 12px;
   padding: 12px 14px;
+}
+
+.proposal-item {
   border-bottom: 1px solid var(--border);
 }
 
-.proposal:last-child {
+.proposal-item:last-child {
   border-bottom: 0;
+}
+
+.reading-source {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 14px 12px 46px;
+  white-space: normal;
+}
+
+.reading-source a {
+  color: var(--accent);
+  text-decoration: underline;
+}
+
+.reading-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.reading-option input {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--accent);
+  flex-shrink: 0;
 }
 
 .proposal input {

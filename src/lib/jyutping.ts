@@ -11,6 +11,17 @@ export interface JyutpingDict {
   getJyutpingText: (s: string) => string;
 }
 
+/** Where the readings come from, shown next to every reading the app checks. */
+export const DICT_SOURCE = {
+  name: 'to-jyutping (CanCLID)',
+  url: 'https://github.com/CanCLID/to-jyutping',
+};
+
+/** A page where the user can check a word themselves. */
+export function lookupUrl(word: string): string {
+  return `https://en.wiktionary.org/wiki/${encodeURIComponent(word.trim())}`;
+}
+
 let loading: Promise<JyutpingDict> | null = null;
 
 /** Loads the dictionary (≈ 270 KB compressed) on first use. */
@@ -76,6 +87,25 @@ export function checkReading(dict: JyutpingDict, word: string, pronunciation: st
   return { aligned: true, issues };
 }
 
+/**
+ * The dictionary's version of a transcription: each unknown syllable replaced by
+ * the character's most common reading. Null when the dictionary agrees or cannot tell.
+ */
+export function dictionaryReading(dict: JyutpingDict, word: string, pronunciation: string): string | null {
+  const check = checkReading(dict, word, pronunciation);
+  if (!check.aligned) {
+    const whole = wordReading(dict, word);
+    const known = whole && hanChars(word).every((c) => (charReadings(dict, c).get(c) ?? []).length);
+    return known && whole !== pronunciation.trim() ? whole : null;
+  }
+  if (!check.issues.length) return null;
+  const chars = hanChars(word);
+  const syllables = pronunciation.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  return syllables
+    .map((s, i) => check.issues.find((issue) => issue.char === chars[i] && issue.given === s)?.known[0] ?? s)
+    .join(' ');
+}
+
 /** One line per problem, in French, for the proposals shown in the chat. */
 export function describeIssues(check: ReadingCheck): string[] {
   if (!check.aligned) return ['Le nombre de syllabes ne correspond pas au nombre de caractères.'];
@@ -93,7 +123,7 @@ export function referenceBlock(dict: JyutpingDict, texts: string[]): string {
   const lines = [...readings].filter(([, r]) => r.length).map(([c, r]) => `${c} : ${r.join(' / ')}`);
   if (!lines.length) return '';
   return (
-    'Lectures de référence du dictionnaire local (to-jyutping, données rime-cantonese / words.hk), la plus courante en premier :\n' +
+    `Lectures de référence du dictionnaire ${DICT_SOURCE.name}, la plus courante en premier :\n` +
     lines.join('\n')
   );
 }

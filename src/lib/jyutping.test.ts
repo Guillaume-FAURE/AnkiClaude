@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { charReadings, checkReading, describeIssues, loadJyutping, referenceBlock, wordReading, type JyutpingDict } from './jyutping';
+import { charReadings, checkReading, describeIssues, dictionaryReading, loadJyutping, lookupUrl, referenceBlock, wordReading, type JyutpingDict } from './jyutping';
 
 const fake: JyutpingDict = {
   getJyutpingCandidates: (s) => [[s, { 唞: ['tau2'], 氣: ['hei3'], 平: ['ping4', 'peng4'] }[s] ?? []]],
@@ -46,5 +46,26 @@ describe('the bundled dictionary', () => {
     expect(checkReading(dict, '唞', 'teoi5').issues).toHaveLength(1);
     expect(checkReading(dict, '唞吓', 'tau2 haa5').issues).toEqual([]);
     expect(checkReading(dict, '平', 'peng4').issues).toEqual([]);
+  });
+});
+
+describe('dictionaryReading', () => {
+  it('replaces only the syllables the dictionary does not know', () => {
+    expect(dictionaryReading(fake, '唞氣', 'teoi5 hei3')).toBe('tau2 hei3');
+    expect(dictionaryReading(fake, '平', 'peng4')).toBeNull();
+  });
+
+  it('falls back to the whole-word reading when syllables do not line up', () => {
+    expect(dictionaryReading(fake, '唞氣', 'tau2')).toBe('tau2 hei3');
+  });
+
+  it('gives nothing for characters the dictionary does not know', () => {
+    expect(dictionaryReading(fake, '嘢', 'je5')).toBeNull();
+  });
+});
+
+describe('lookupUrl', () => {
+  it('links to the entry of the word', () => {
+    expect(lookupUrl('唞')).toBe('https://en.wiktionary.org/wiki/%E5%94%9E');
   });
 });

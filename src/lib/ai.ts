@@ -98,7 +98,8 @@ const CANTONESE_RULES = [
   '- Dans le Jyutping, utilise la lecture orale (白讀) quand c’est celle qu’on emploie à l’oral : 平 peng4 (bon marché), 聽 teng1, 靚 leng3, 請 ceng2, 名 meng2 (個名), 頸 geng2, et non la lecture littéraire (文讀).',
   '- Le Jyutping transcrit exactement les caractères de word ou de l’exemple, syllabe par syllabe, avec les tons en chiffres (1 à 6).',
   '- Si un mot demandé n’existe qu’à l’écrit, donne son équivalent oral et signale-le dans message.',
-  '- Quand des lectures de référence sont fournies, prends-les comme base : ne propose une lecture absente de cette liste que si tu en es certain, et dis-le dans message. Ne crée jamais de lecture qui n’existe pas.',
+  '- Lectures : la demande explicite de l’utilisateur passe en premier, puis les lectures de référence du dictionnaire fournies dans la demande, et seulement ensuite ta mémoire. Si tu penses que le dictionnaire se trompe, propose quand même sa lecture et explique ton doute dans message. Ne crée jamais de lecture qui n’existe pas.',
+  '- Quand tu cites une lecture du dictionnaire dans message, nomme-le (« d’après to-jyutping »).',
 ];
 
 export function systemPrompt(deck: Deck): string {

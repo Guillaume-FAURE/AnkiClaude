@@ -4,7 +4,7 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CloseIcon, MicIcon, SendIcon, SparkleIcon } from '../components/Icons';
 import { db, emptyCard, type Card } from '../db';
 import { askAssistant, cardFieldsFromDraft, mentionedCards, type AssistantReply, type CardDraft, type ChatTurn } from '../lib/ai';
-import { checkReading, describeIssues, loadJyutping, type JyutpingDict } from '../lib/jyutping';
+import { checkReading, describeIssues, DICT_SOURCE, dictionaryReading, loadJyutping, lookupUrl, type JyutpingDict } from '../lib/jyutping';
 import { languageLabel } from '../lib/languages';
 import { getSetting, isSmallModel, modelName, STRONG_MODEL, useSetting } from '../lib/settings';
 import { wordClass } from './DeckPage';
@@ -23,6 +23,14 @@ interface Entry {
   model?: string;
   /** Existing cards the user named, offered for manual editing. */
   mentioned?: Card[];
+  /** Proposals where the user kept the AI's reading over the dictionary's. */
+  aiReading?: Set<string>;
+}
+
+interface ReadingInfo {
+  /** The dictionary's reading when it differs from the proposal, else null. */
+  fromDict: string | null;
+  warnings: string[];
 }
 
 const FIELD_LABELS: Record<keyof CardDraft, string> = {
@@ -83,10 +91,87 @@ export default function Assistant() {
     if (usesJyutping) loadJyutping().then(setDict, () => setDict(null));
   }, [usesJyutping]);
 
-  /** Dictionary warnings for a proposed word / pronunciation pair. */
-  function readingWarnings(word: string, pronunciation: string): string[] {
-    if (!dict || !usesJyutping || !pronunciation) return [];
-    return describeIssues(checkReading(dict, word, pronunciation));
+  /** How a proposed word / pronunciation pair compares with the dictionary (null: nothing to check). */
+  function readingInfo(word: string, pronunciation: string): ReadingInfo | null {
+    if (!dict || !usesJyutping || !pronunciation || !/\p{Script=Han}/u.test(word)) return null;
+    return {
+      fromDict: dictionaryReading(dict, word, pronunciation),
+      warnings: describeIssues(checkReading(dict, word, pronunciation)),
+    };
+  }
+
+  /** The reading to save: the dictionary's by default when it disagrees with the AI. */
+  function chosenReading(entry: Entry, key: string, word: string, pronunciation: string): string {
+    const fromDict = readingInfo(word, pronunciation)?.fromDict;
+    return fromDict && !entry.aiReading?.has(key) ? fromDict : pronunciation;
+  }
+
+  function chooseReading(index: number, key: string, useAi: boolean) {
+    setEntries((list) =>
+      list.map((e, i) => {
+        if (i !== index) return e;
+        const aiReading = new Set(e.aiReading);
+        if (useAi) aiReading.add(key);
+        else aiReading.delete(key);
+        return { ...e, aiReading };
+      }),
+    );
+  }
+
+  /** Source of a proposed reading, with a choice when the dictionary disagrees. */
+  function readingSource(entry: Entry, index: number, key: string, word: string, pronunciation: string) {
+    const info = readingInfo(word, pronunciation);
+    if (!info) return null;
+    const source = (
+      <>
+        <a href={DICT_SOURCE.url} target="_blank" rel="noreferrer">
+          {DICT_SOURCE.name}
+        </a>{' '}
+        ·{' '}
+        <a href={lookupUrl(word)} target="_blank" rel="noreferrer">
+          vérifier « {word} »
+        </a>
+      </>
+    );
+    if (!info.fromDict) {
+      return (
+        <div className="reading-source small">
+          {info.warnings.length ? (
+            info.warnings.map((w) => (
+              <span key={w} className="warn" style={{ display: 'block' }}>
+                ⚠ {w}
+              </span>
+            ))
+          ) : (
+            <span className="muted">
+              ✓ {pronunciation} — d’après {source}
+            </span>
+          )}
+        </div>
+      );
+    }
+    const useAi = !!entry.aiReading?.has(key);
+    return (
+      <div className="reading-source small" role="radiogroup" aria-label={`Prononciation de ${word}`}>
+        {info.warnings.map((w) => (
+          <span key={w} className="warn" style={{ display: 'block' }}>
+            ⚠ {w}
+          </span>
+        ))}
+        <label className="reading-option">
+          <input type="radio" name={`r${index}-${key}`} checked={!useAi} disabled={!!entry.applied} onChange={() => chooseReading(index, key, false)} />
+          <span>
+            <strong>{info.fromDict}</strong> — d’après {source}
+          </span>
+        </label>
+        <label className="reading-option">
+          <input type="radio" name={`r${index}-${key}`} checked={useAi} disabled={!!entry.applied} onChange={() => chooseReading(index, key, true)} />
+          <span>
+            <strong>{pronunciation}</strong> — proposé par l’IA
+          </span>
+        </label>
+      </div>
+    );
   }
 
   function turnsOf(list: Entry[]): ChatTurn[] {
@@ -139,8 +224,16 @@ export default function Assistant() {
   async function apply(index: number) {
     const entry = entries[index];
     if (!entry.reply || !entry.selected || !deck) return;
-    const toAdd = entry.reply.newCards.filter((_, i) => entry.selected!.has(`n${i}`));
-    const toUpdate = entry.reply.updates.filter((u, i) => entry.selected!.has(`u${i}`) && entry.originals?.has(u.card_id));
+    const toAdd = entry.reply.newCards.flatMap((c, i) =>
+      entry.selected!.has(`n${i}`) ? [{ ...c, pronunciation: chosenReading(entry, `n${i}`, c.word, c.pronunciation) }] : [],
+    );
+    const toUpdate = entry.reply.updates.flatMap((u, i) => {
+      const original = entry.originals?.get(u.card_id);
+      if (!entry.selected!.has(`u${i}`) || !original) return [];
+      if (u.changes.pronunciation === undefined) return [u];
+      const word = u.changes.word ?? original.word;
+      return [{ ...u, changes: { ...u.changes, pronunciation: chosenReading(entry, `u${i}`, word, u.changes.pronunciation) } }];
+    });
     await db.transaction('rw', db.cards, async () => {
       await db.cards.bulkAdd(toAdd.map((d) => ({ ...emptyCard(deck.id), ...cardFieldsFromDraft(d) })));
       for (const u of toUpdate) await db.cards.update(u.card_id, cardFieldsFromDraft(u.changes));
@@ -261,60 +354,57 @@ export default function Assistant() {
                 <>
                   <div className="card">
                     {e.reply.newCards.map((c, j) => (
-                      <label key={`n${j}`} className="proposal">
-                        <input type="checkbox" checked={e.selected?.has(`n${j}`)} disabled={!!e.applied} onChange={() => toggle(i, `n${j}`)} />
-                        <span className="stack grow" style={{ gap: 2 }}>
-                          <span className="row" style={{ gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
-                            <span className={wordClass(deck.targetLang)} style={{ fontSize: 18, fontWeight: 500 }}>
-                              {c.word}
+                      <div key={`n${j}`} className="proposal-item">
+                        <label className="proposal">
+                          <input type="checkbox" checked={e.selected?.has(`n${j}`)} disabled={!!e.applied} onChange={() => toggle(i, `n${j}`)} />
+                          <span className="stack grow" style={{ gap: 2 }}>
+                            <span className="row" style={{ gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+                              <span className={wordClass(deck.targetLang)} style={{ fontSize: 18, fontWeight: 500 }}>
+                                {c.word}
+                              </span>
+                              {c.pronunciation && <span className="muted small">{c.pronunciation}</span>}
                             </span>
-                            {c.pronunciation && <span className="muted small">{c.pronunciation}</span>}
-                          </span>
-                          <span style={{ fontSize: 14 }}>
-                            {c.translation}
-                            {c.secondary && <span className="muted"> · {c.secondary}</span>}
-                          </span>
-                          {c.example && (
-                            <span className="muted small">
-                              <span className={wordClass(deck.targetLang)}>{c.example}</span>
-                              {c.example_translation && ` — ${c.example_translation}`}
+                            <span style={{ fontSize: 14 }}>
+                              {c.translation}
+                              {c.secondary && <span className="muted"> · {c.secondary}</span>}
                             </span>
-                          )}
-                          {readingWarnings(c.word, c.pronunciation).map((w) => (
-                            <span key={w} className="warn small">⚠ {w}</span>
-                          ))}
-                        </span>
-                      </label>
+                            {c.example && (
+                              <span className="muted small">
+                                <span className={wordClass(deck.targetLang)}>{c.example}</span>
+                                {c.example_translation && ` — ${c.example_translation}`}
+                              </span>
+                            )}
+                          </span>
+                        </label>
+                        {readingSource(e, i, `n${j}`, c.word, c.pronunciation)}
+                      </div>
                     ))}
                     {e.reply.updates.map((u, j) => {
                       const original = e.originals?.get(u.card_id);
-                      const warnings =
-                        u.changes.pronunciation !== undefined || u.changes.word !== undefined
-                          ? readingWarnings(u.changes.word ?? original?.word ?? '', u.changes.pronunciation ?? original?.pronunciation ?? '')
-                          : [];
                       return (
-                        <label key={`u${j}`} className="proposal">
-                          <input
-                            type="checkbox"
-                            checked={e.selected?.has(`u${j}`)}
-                            disabled={!!e.applied || !original}
-                            onChange={() => toggle(i, `u${j}`)}
-                          />
-                          <span className="stack grow" style={{ gap: 4 }}>
-                            <span className={wordClass(deck.targetLang)} style={{ fontSize: 16, fontWeight: 600 }}>
-                              Modifier « {original?.word ?? `#${u.card_id}`} »
-                            </span>
-                            {(Object.keys(u.changes) as (keyof CardDraft)[]).map((f) => (
-                              <span key={f} className="small">
-                                <span className="muted">{FIELD_LABELS[f]} : </span>
-                                {original && <span className="old">{fieldOf(original, f) || '—'}</span>} → {u.changes[f] || '—'}
+                        <div key={`u${j}`} className="proposal-item">
+                          <label className="proposal">
+                            <input
+                              type="checkbox"
+                              checked={e.selected?.has(`u${j}`)}
+                              disabled={!!e.applied || !original}
+                              onChange={() => toggle(i, `u${j}`)}
+                            />
+                            <span className="stack grow" style={{ gap: 4 }}>
+                              <span className={wordClass(deck.targetLang)} style={{ fontSize: 16, fontWeight: 600 }}>
+                                Modifier « {original?.word ?? `#${u.card_id}`} »
                               </span>
-                            ))}
-                            {warnings.map((w) => (
-                              <span key={w} className="warn small">⚠ {w}</span>
-                            ))}
-                          </span>
-                        </label>
+                              {(Object.keys(u.changes) as (keyof CardDraft)[]).map((f) => (
+                                <span key={f} className="small">
+                                  <span className="muted">{FIELD_LABELS[f]} : </span>
+                                  {original && <span className="old">{fieldOf(original, f) || '—'}</span>} → {u.changes[f] || '—'}
+                                </span>
+                              ))}
+                            </span>
+                          </label>
+                          {u.changes.pronunciation !== undefined &&
+                            readingSource(e, i, `u${j}`, u.changes.word ?? original?.word ?? '', u.changes.pronunciation)}
+                        </div>
                       );
                     })}
                   </div>

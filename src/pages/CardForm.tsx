@@ -6,7 +6,7 @@ import { RecordIcon, SparkleIcon, SpeakerIcon, StopIcon, TrashIcon } from '../co
 import { db, emptyCard, type NewCard } from '../db';
 import { cardFieldsFromDraft, completeCard, draftFromCard } from '../lib/ai';
 import { languageLabel, transcriptionLabel } from '../lib/languages';
-import { checkReading, describeIssues, loadJyutping, wordReading, type JyutpingDict } from '../lib/jyutping';
+import { checkReading, describeIssues, DICT_SOURCE, loadJyutping, lookupUrl, wordReading, type JyutpingDict } from '../lib/jyutping';
 import { getSetting } from '../lib/settings';
 import { playWord, speak } from '../lib/speech';
 import { directionsOf, formatDueDate, GRADES, scheduleSummary, stateLabel } from '../lib/srs';
@@ -185,7 +185,14 @@ export default function CardForm() {
           <input id="f-pron" className="input" value={card.pronunciation} onChange={(e) => set('pronunciation', e.target.value)} />
           {usesJyutping && dict && wordReading(dict, card.word) && (
             <span className="muted small">
-              Dictionnaire : {wordReading(dict, card.word)}
+              {wordReading(dict, card.word)} — d’après{' '}
+              <a href={DICT_SOURCE.url} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>
+                {DICT_SOURCE.name}
+              </a>{' '}
+              ·{' '}
+              <a href={lookupUrl(card.word)} target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>
+                vérifier
+              </a>
               {card.pronunciation.trim() &&
                 describeIssues(checkReading(dict, card.word, card.pronunciation)).map((w) => (
                   <span key={w} className="warn" style={{ display: 'block' }}>
