@@ -6,6 +6,7 @@ import { RecordIcon, SparkleIcon, SpeakerIcon, StopIcon, TrashIcon } from '../co
 import { db, emptyCard, type NewCard } from '../db';
 import { cardFieldsFromDraft, completeCard, draftFromCard } from '../lib/ai';
 import { languageLabel, transcriptionLabel } from '../lib/languages';
+import { checkReading, describeIssues, loadJyutping, wordReading, type JyutpingDict } from '../lib/jyutping';
 import { getSetting } from '../lib/settings';
 import { playWord, speak } from '../lib/speech';
 import { directionsOf, formatDueDate, GRADES, scheduleSummary, stateLabel } from '../lib/srs';
@@ -58,6 +59,13 @@ export default function CardForm() {
   const [busy, setBusy] = useState(false);
   const [aiError, setAiError] = useState('');
   const recorder = useRecorder((blob) => setCard((c) => (c ? { ...c, audio: blob } : c)));
+  const cardDeck = decks?.find((d) => d.id === card?.deckId);
+  const usesJyutping = cardDeck?.targetLang === 'yue' && cardDeck.transcription === 'jyutping';
+  const [dict, setDict] = useState<JyutpingDict | null>(null);
+
+  useEffect(() => {
+    if (usesJyutping) loadJyutping().then(setDict, () => setDict(null));
+  }, [usesJyutping]);
 
   useEffect(() => {
     if (!decks) return;
@@ -175,6 +183,17 @@ export default function CardForm() {
       {deck.transcription !== 'none' && (
         <Field label={`Prononciation · ${transcriptionLabel(deck.transcription)} (facultatif)`} htmlFor="f-pron">
           <input id="f-pron" className="input" value={card.pronunciation} onChange={(e) => set('pronunciation', e.target.value)} />
+          {usesJyutping && dict && wordReading(dict, card.word) && (
+            <span className="muted small">
+              Dictionnaire : {wordReading(dict, card.word)}
+              {card.pronunciation.trim() &&
+                describeIssues(checkReading(dict, card.word, card.pronunciation)).map((w) => (
+                  <span key={w} className="warn" style={{ display: 'block' }}>
+                    ⚠ {w}
+                  </span>
+                ))}
+            </span>
+          )}
         </Field>
       )}
       <Field label={`Traduction · ${languageLabel(deck.nativeLang)}`} htmlFor="f-tr">

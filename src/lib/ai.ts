@@ -6,6 +6,7 @@ import Anthropic, {
   RateLimitError,
 } from '@anthropic-ai/sdk';
 import type { Card, Deck } from '../db';
+import { checkReading, loadJyutping, referenceBlock, type JyutpingDict } from './jyutping';
 import { languageLabel, transcriptionLabel } from './languages';
 import type { AiSettings } from './settings';
 import { recordUsage, responseCost } from './usage';
@@ -97,9 +98,10 @@ const CANTONESE_RULES = [
   '- Dans le Jyutping, utilise la lecture orale (白讀) quand c’est celle qu’on emploie à l’oral : 平 peng4 (bon marché), 聽 teng1, 靚 leng3, 請 ceng2, 名 meng2 (個名), 頸 geng2, et non la lecture littéraire (文讀).',
   '- Le Jyutping transcrit exactement les caractères de word ou de l’exemple, syllabe par syllabe, avec les tons en chiffres (1 à 6).',
   '- Si un mot demandé n’existe qu’à l’écrit, donne son équivalent oral et signale-le dans message.',
+  '- Quand des lectures de référence sont fournies, prends-les comme base : ne propose une lecture absente de cette liste que si tu en es certain, et dis-le dans message. Ne crée jamais de lecture qui n’existe pas.',
 ];
 
-function systemPrompt(deck: Deck): string {
+export function systemPrompt(deck: Deck): string {
   const target = languageLabel(deck.targetLang);
   const native = languageLabel(deck.nativeLang);
   const secondary = deck.secondaryLang ? languageLabel(deck.secondaryLang) : '';
@@ -122,17 +124,47 @@ function systemPrompt(deck: Deck): string {
     'Règles :',
     '- new_cards : les cartes à créer. N’ajoute pas de mot déjà présent dans le deck.',
     '- updates : les corrections de cartes existantes, identifiées par card_id ; mets null pour chaque champ inchangé.',
-    '- N’invente pas de changements que l’utilisateur n’a pas demandés, sauf erreur manifeste qu’il faut signaler dans message.',
+    '- De ta propre initiative, ne change rien que l’utilisateur n’a pas demandé ; si tu repères une erreur manifeste, propose sa correction et signale-la dans message.',
+    'L’utilisateur a le dernier mot :',
+    '- Quand il demande explicitement de modifier une carte (prononciation, traduction, mot…), mets toujours cette modification dans updates, telle qu’il l’a demandée, même si tu n’es pas d’accord. Ne refuse jamais. Si tu as un doute, exprime-le en une phrase dans message, sans retirer la modification : c’est lui qui valide.',
+    '- S’il confirme après un avertissement (« oui », « change », « applique », « je suis sûr »), propose la modification dans updates sans redemander.',
+    '- Il peut s’appuyer sur un dictionnaire ou un locuteur natif : tiens-en compte plutôt que de répéter ton avis.',
+    'Sources :',
+    '- Tu n’as accès ni à internet ni aux dictionnaires en ligne et tu ne peux pas ouvrir de lien. Ne prétends jamais qu’une source (CantoDict, words.hk, Wiktionary…) confirme quelque chose ; tu ne peux citer que les lectures de référence fournies dans la demande.',
     '- message : une réponse brève en français qui résume ce que tu proposes. L’utilisateur validera les cartes avant leur ajout.',
   ].join('\n');
 }
 
-function deckContext(cards: Card[]): string {
+function deckContext(cards: Card[], dict: JyutpingDict | null): string {
   if (!cards.length) return 'Le deck est vide.';
-  const lines = cards
-    .slice(0, 400)
-    .map((c) => `#${c.id} | ${c.word} | ${c.pronunciation} | ${c.translation} | ${c.secondary}`);
+  const lines = cards.slice(0, 400).map((c) => {
+    const check = dict && c.pronunciation ? checkReading(dict, c.word, c.pronunciation) : null;
+    const flag = check?.issues.length
+      ? ` (⚠ dictionnaire : ${check.issues.map((i) => `${i.char} ${i.known.join('/')}`).join(', ')})`
+      : '';
+    return `#${c.id} | ${c.word} | ${c.pronunciation}${flag} | ${c.translation} | ${c.secondary}`;
+  });
   return `Cartes existantes (id | mot | prononciation | traduction | traduction secondaire) :\n${lines.join('\n')}`;
+}
+
+/** Cards the user names in a message, by word or by #id (longest words first). */
+export function mentionedCards(cards: Card[], text: string, limit = 5): Card[] {
+  const ids = new Set(Array.from(text.matchAll(/#(\d+)/g), (m) => Number(m[1])));
+  return cards
+    .filter((c) => ids.has(c.id) || (c.word.trim() !== '' && text.includes(c.word.trim())))
+    .sort((a, b) => b.word.length - a.word.length)
+    .slice(0, limit);
+}
+
+/** Dictionary for Cantonese decks; null for other languages or if it fails to load. */
+async function dictFor(deck: Deck): Promise<JyutpingDict | null> {
+  if (deck.targetLang !== 'yue' || deck.transcription !== 'jyutping') return null;
+  return loadJyutping().catch(() => null);
+}
+
+function references(dict: JyutpingDict | null, texts: string[]): string {
+  const block = dict ? referenceBlock(dict, texts) : '';
+  return block ? `${block}\n\n` : '';
 }
 
 function history(turns: ChatTurn[]): string {
@@ -201,17 +233,26 @@ export function parseReply(text: string): AssistantReply {
   };
 }
 
-export function askAssistant(ai: AiSettings, deck: Deck, cards: Card[], turns: ChatTurn[], text: string) {
-  return request(ai, deck, `${deckContext(cards)}\n\n${history(turns)}Demande : ${text}`);
+/** Builds the user message for the assistant; exported for tests. */
+export function assistantPrompt(cards: Card[], turns: ChatTurn[], text: string, dict: JyutpingDict | null) {
+  const recentUser = turns.filter((t) => t.role === 'user').slice(-3).map((t) => t.text);
+  const named = [text, ...recentUser].flatMap((t) => mentionedCards(cards, t));
+  const refs = references(dict, [text, ...recentUser, ...named.flatMap((c) => [c.word, c.example])]);
+  return `${deckContext(cards, dict)}\n\n${refs}${history(turns)}Demande : ${text}`;
+}
+
+export async function askAssistant(ai: AiSettings, deck: Deck, cards: Card[], turns: ChatTurn[], text: string) {
+  return request(ai, deck, assistantPrompt(cards, turns, text, await dictFor(deck)));
 }
 
 /** Fills the empty fields of a card being written by hand. */
 export async function completeCard(ai: AiSettings, deck: Deck, draft: CardDraft): Promise<CardDraft> {
   const known = FIELDS.filter((f) => draft[f]).map((f) => `${f} : ${draft[f]}`).join('\n');
+  const refs = references(await dictFor(deck), [draft.word, draft.example]);
   const reply = await request(
     ai,
     deck,
-    `Complète cette carte en gardant les champs déjà remplis tels quels. Renvoie exactement une carte dans new_cards et aucune mise à jour.\n${known}`,
+    `${refs}Complète cette carte en gardant les champs déjà remplis tels quels. Renvoie exactement une carte dans new_cards et aucune mise à jour.\n${known}`,
   );
   const card = reply.newCards[0];
   if (!card) throw new AiError(reply.message || 'L’IA n’a pas pu compléter la carte.');

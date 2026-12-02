@@ -3,9 +3,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useLiveQuery } from 'dexie-react-hooks';
 import { CloseIcon, MicIcon, SendIcon, SparkleIcon } from '../components/Icons';
 import { db, emptyCard, type Card } from '../db';
-import { askAssistant, cardFieldsFromDraft, type AssistantReply, type CardDraft, type ChatTurn } from '../lib/ai';
+import { askAssistant, cardFieldsFromDraft, mentionedCards, type AssistantReply, type CardDraft, type ChatTurn } from '../lib/ai';
+import { checkReading, describeIssues, loadJyutping, type JyutpingDict } from '../lib/jyutping';
 import { languageLabel } from '../lib/languages';
-import { getSetting, useSetting } from '../lib/settings';
+import { getSetting, isSmallModel, modelName, STRONG_MODEL, useSetting } from '../lib/settings';
 import { wordClass } from './DeckPage';
 
 interface Entry {
@@ -18,6 +19,10 @@ interface Entry {
   originals?: Map<number, Card>;
   applied?: string;
   error?: boolean;
+  /** Model used for this one request when it is not the default one. */
+  model?: string;
+  /** Existing cards the user named, offered for manual editing. */
+  mentioned?: Card[];
 }
 
 const FIELD_LABELS: Record<keyof CardDraft, string> = {
@@ -57,6 +62,7 @@ export default function Assistant() {
   const recognition = useRef<SpeechRecognitionLike | null>(null);
   const logEnd = useRef<HTMLDivElement>(null);
   const focusCardId = Number(search.get('card')) || null;
+  const [dict, setDict] = useState<JyutpingDict | null>(null);
 
   useEffect(() => {
     if (!decks || deckId !== null) return;
@@ -71,24 +77,51 @@ export default function Assistant() {
 
   const deck = decks?.find((d) => d.id === deckId);
   const focusCard = cards?.find((c) => c.id === focusCardId);
+  const usesJyutping = deck?.targetLang === 'yue' && deck.transcription === 'jyutping';
 
-  async function send(text: string) {
+  useEffect(() => {
+    if (usesJyutping) loadJyutping().then(setDict, () => setDict(null));
+  }, [usesJyutping]);
+
+  /** Dictionary warnings for a proposed word / pronunciation pair. */
+  function readingWarnings(word: string, pronunciation: string): string[] {
+    if (!dict || !usesJyutping || !pronunciation) return [];
+    return describeIssues(checkReading(dict, word, pronunciation));
+  }
+
+  function turnsOf(list: Entry[]): ChatTurn[] {
+    return list.filter((e) => !e.error).map((e) => ({ role: e.role, text: e.text }));
+  }
+
+  async function send(text: string, opts: { model?: string; turns?: ChatTurn[] } = {}) {
     const prompt = text.trim();
     if (!prompt || !deck || !cards || busy) return;
-    const turns: ChatTurn[] = entries.filter((e) => !e.error).map((e) => ({ role: e.role, text: e.text }));
-    setEntries((list) => [...list, { role: 'user', text: prompt }]);
+    const turns = opts.turns ?? turnsOf(entries);
+    setEntries((list) => [...list, { role: 'user', text: prompt, model: opts.model }]);
     setInput('');
     setBusy(true);
+    const mentioned = mentionedCards(cards, prompt, 3);
     try {
-      const reply = await askAssistant(await getSetting('ai'), deck, cards, turns, prompt);
+      const settings = await getSetting('ai');
+      const reply = await askAssistant(opts.model ? { ...settings, model: opts.model } : settings, deck, cards, turns, prompt);
       const selected = new Set([...reply.newCards.map((_, i) => `n${i}`), ...reply.updates.map((_, i) => `u${i}`)]);
       const originals = new Map(cards.filter((c) => reply.updates.some((u) => u.card_id === c.id)).map((c) => [c.id, c]));
-      setEntries((list) => [...list, { role: 'assistant', text: reply.message || 'Voici mes propositions.', reply, selected, originals }]);
+      setEntries((list) => [
+        ...list,
+        { role: 'assistant', text: reply.message || 'Voici mes propositions.', reply, selected, originals, model: opts.model, mentioned },
+      ]);
     } catch (err) {
-      setEntries((list) => [...list, { role: 'assistant', text: (err as Error).message, error: true }]);
+      setEntries((list) => [...list, { role: 'assistant', text: (err as Error).message, error: true, model: opts.model, mentioned }]);
     } finally {
       setBusy(false);
     }
+  }
+
+  /** Asks the same question again with a stronger model, for this request only. */
+  function retryWithStrongModel(index: number) {
+    const question = entries[index - 1];
+    if (question?.role !== 'user') return;
+    void send(question.text, { model: STRONG_MODEL, turns: turnsOf(entries.slice(0, index - 1)) });
   }
 
   function toggle(index: number, key: string) {
@@ -218,6 +251,7 @@ export default function Assistant() {
         {entries.map((e, i) =>
           e.role === 'user' ? (
             <div key={i} className="bubble-user">
+              {e.model && <span className="bubble-note">Redemandé à {modelName(e.model)}</span>}
               {e.text}
             </div>
           ) : (
@@ -246,11 +280,18 @@ export default function Assistant() {
                               {c.example_translation && ` — ${c.example_translation}`}
                             </span>
                           )}
+                          {readingWarnings(c.word, c.pronunciation).map((w) => (
+                            <span key={w} className="warn small">⚠ {w}</span>
+                          ))}
                         </span>
                       </label>
                     ))}
                     {e.reply.updates.map((u, j) => {
                       const original = e.originals?.get(u.card_id);
+                      const warnings =
+                        u.changes.pronunciation !== undefined || u.changes.word !== undefined
+                          ? readingWarnings(u.changes.word ?? original?.word ?? '', u.changes.pronunciation ?? original?.pronunciation ?? '')
+                          : [];
                       return (
                         <label key={`u${j}`} className="proposal">
                           <input
@@ -269,6 +310,9 @@ export default function Assistant() {
                                 {original && <span className="old">{fieldOf(original, f) || '—'}</span>} → {u.changes[f] || '—'}
                               </span>
                             ))}
+                            {warnings.map((w) => (
+                              <span key={w} className="warn small">⚠ {w}</span>
+                            ))}
                           </span>
                         </label>
                       );
@@ -285,6 +329,11 @@ export default function Assistant() {
                   )}
                 </>
               )}
+              <ReplyActions
+                entry={e}
+                onRetry={!e.model && isSmallModel(ai.model) ? () => retryWithStrongModel(i) : undefined}
+                busy={busy}
+              />
             </div>
           ),
         )}
@@ -335,6 +384,30 @@ export default function Assistant() {
           <SendIcon size={20} />
         </button>
       </form>
+    </div>
+  );
+}
+
+/**
+ * Ways out when the AI does not do what was asked: edit the named cards by hand,
+ * or ask a stronger model this one time (the default model is left unchanged).
+ */
+function ReplyActions({ entry, onRetry, busy }: { entry: Entry; onRetry?: () => void; busy: boolean }) {
+  const updated = new Set(entry.reply?.updates.map((u) => u.card_id) ?? []);
+  const editable = (entry.mentioned ?? []).filter((c) => !updated.has(c.id));
+  if (!editable.length && !onRetry) return null;
+  return (
+    <div className="reply-actions">
+      {editable.map((c) => (
+        <Link key={c.id} to={`/card/${c.id}`} className="text-btn small">
+          Modifier « {c.word} » moi-même
+        </Link>
+      ))}
+      {onRetry && (
+        <button type="button" className="text-btn small" disabled={busy} onClick={onRetry}>
+          Redemander à {modelName(STRONG_MODEL)} (cette fois seulement)
+        </button>
+      )}
     </div>
   );
 }

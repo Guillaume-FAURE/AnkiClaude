@@ -794,6 +794,35 @@ button.review-card {
   color: var(--sub);
 }
 
+.warn {
+  color: var(--hard);
+  white-space: normal;
+}
+
+.bubble-note {
+  display: block;
+  font-size: 12px;
+  opacity: 0.7;
+  margin-bottom: 2px;
+}
+
+.reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 14px;
+}
+
+.reply-actions .text-btn {
+  min-height: 36px;
+  font-size: 14px;
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+  text-align: left;
+  display: inline-flex;
+  align-items: center;
+}
+
 .chips {
   padding: 0 20px 10px;
   display: flex;

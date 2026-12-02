@@ -3,7 +3,7 @@ import { Avatar, BackButton, Field, TopBar } from '../components/common';
 import { CameraIcon, ChevronIcon, KeyIcon, PaletteIcon } from '../components/Icons';
 import { testConnection } from '../lib/ai';
 import { downloadBlob, exportBackup, importBackup } from '../lib/backup';
-import { AI_MODELS, setSetting, useSetting } from '../lib/settings';
+import { AI_MODELS, isSmallModel, setSetting, useSetting } from '../lib/settings';
 import { formatDollars, monthKey, monthLabel, useUsage } from '../lib/usage';
 import { THEMES, resolveTheme, themeById } from '../lib/theme';
 
@@ -193,6 +193,11 @@ export default function Account() {
             ))}
           </select>
         </Field>
+        {isSmallModel(ai.model) && (
+          <p className="muted small" style={{ margin: 0, lineHeight: 1.45 }}>
+            Haiku est rapide et économique mais se trompe plus souvent sur les prononciations (jyutping, tons). Pour les vérifier, choisissez Sonnet ou Opus, ou utilisez « Redemander à Claude Opus 5.5 » dans l’assistant : seule cette demande sera faite avec Opus.
+          </p>
+        )}
         <Field label="Clé d’accès (API)" htmlFor="f-key">
           <input
             id="f-key"

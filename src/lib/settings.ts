@@ -20,6 +20,17 @@ export const AI_MODELS = [
   { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5 (rapide, économique)' },
 ] as const;
 
+/** Model suggested for a one-off retry when a small model gets readings wrong. */
+export const STRONG_MODEL = 'claude-opus-5-5';
+
+export function isSmallModel(model: string) {
+  return model.startsWith('claude-haiku');
+}
+
+export function modelName(model: string) {
+  return AI_MODELS.find((m) => m.id === model)?.label.replace(/ \(.*\)$/, '') ?? model;
+}
+
 export interface AiSettings {
   provider: 'anthropic';
   apiKey: string;
